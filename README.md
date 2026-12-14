@@ -160,10 +160,10 @@ docker build -t vidogrid-gateway .
 docker run --rm -p 8188:8188 -v vidogrid-data:/data --env-file .env vidogrid-gateway
 ```
 
-GitHub Actions 会构建并推送 `ghcr.io/<owner>/vidogrid-gateway:latest`：
+GitHub Actions 在 Unikraft 上构建镜像并部署到达拉斯 dal：
 
 ```bash
 git push origin main
 ```
 
-随后在 Unikraft 拉取该镜像部署；实例需要挂 `/data` 卷以持久化账号池和任务库。
+工作流需要仓库 Secrets：`UKC_TOKEN`、`ADMIN_PASSWORD`、`MASTER_KEY`。实例挂载 `vidogrid-data-dal:/data`，并加载 sandbox 插件，供后续通过 shell/exec/write 导入账号数据。

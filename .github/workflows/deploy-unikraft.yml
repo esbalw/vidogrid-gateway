@@ -1,0 +1,106 @@
+name: deploy-unikraft
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-unikraft-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UKC_TOKEN: ${{ secrets.UKC_TOKEN }}
+  ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+  MASTER_KEY: ${{ secrets.MASTER_KEY }}
+  UKC_METRO: dal
+  UKC_ORG: sudanleey
+  INSTANCE_NAME: vidogrid-gateway
+  VOLUME_NAME: vidogrid-data-dal
+  IMAGE_TAG: ${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: unikraft/setup-action@main
+        with:
+          version: latest
+
+      - name: Log in to Unikraft Cloud
+        run: echo "$UKC_TOKEN" | unikraft login --token -
+
+      - name: Build image on Unikraft
+        run: |
+          set -euo pipefail
+          unikraft build . --arch x86_64 \
+            --output "$UKC_ORG/vidogrid-gateway:$IMAGE_TAG"
+
+      - name: Create instance
+        run: |
+          set -euo pipefail
+          unikraft instances delete "$INSTANCE_NAME" --force || true
+          unikraft instances create \
+            --metro "$UKC_METRO" \
+            --name "$INSTANCE_NAME" \
+            --image "$UKC_ORG/vidogrid-gateway:$IMAGE_TAG" \
+            --pull-policy always \
+            --autostart \
+            --restart on-failure \
+            -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+            -e MASTER_KEY="$MASTER_KEY" \
+            -e TURNSTILE_SOLVER_TIMEOUT_MS=180000 \
+            -m 2GiB --vcpus 1 \
+            --volume "$VOLUME_NAME:/data" \
+            --plugin 'name=sandbox,image=plugins/sandbox:latest,config={"persist_path":"/data"}' \
+            --domain "$INSTANCE_NAME" \
+            -p 443:8188/http+tls
+
+      - name: Wait for running
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 90); do
+            unikraft instances inspect "$INSTANCE_NAME" -o json > /tmp/instance.json || true
+            STATE=$(python3 - <<'PY'
+          import json
+          try:
+              print(json.load(open('/tmp/instance.json'))[0]['state'])
+          except Exception:
+              print('pending')
+          PY
+          )
+            echo "state=$STATE"
+            if [ "$STATE" = "running" ]; then exit 0; fi
+            if [ "$STATE" = "stopped" ]; then
+              unikraft instances inspect "$INSTANCE_NAME" || true
+              unikraft instances logs "$INSTANCE_NAME" --tail 200 || true
+              exit 1
+            fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          unikraft instances inspect "$INSTANCE_NAME" -o json > /tmp/instance.json
+          FQDN=$(python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/instance.json'))
+          print(d[0]['service']['domains'][0]['fqdn'])
+          PY
+          )
+          echo "https://$FQDN/healthz" >> "$GITHUB_STEP_SUMMARY"
+          for i in $(seq 1 40); do
+            if curl -fsS --max-time 10 "https://$FQDN/healthz"; then exit 0; fi
+            sleep 3
+          done
+          unikraft instances inspect "$INSTANCE_NAME"
+          unikraft instances logs "$INSTANCE_NAME" --tail 200 || true
+          exit 1
