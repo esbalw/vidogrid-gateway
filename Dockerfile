@@ -24,4 +24,4 @@ RUN chmod +x /usr/local/bin/cfsolve-turnstile /usr/local/bin/challenge \
     && mkdir -p /data
 VOLUME ["/data"]
 EXPOSE 8188
-CMD ["node", "src/server.js"]
+CMD ["node", "/app/src/server.js"]
