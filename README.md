@@ -145,6 +145,25 @@ salt/key 内置于 `config.js`，每账号独立 stableId/domFp，`/health` 自�
 ## Turnstile
 
 免费号在部分端点会吃 `TURNSTILE_INVALID`。网关按序尝试：
-1. `/video-gen/meta` → 真实 Chrome 跑站点自有流程（puppeteer，`data/chrome-profile` 持久化 cf_clearance）
-2. 其他端点 → 打码出 token 重放：浏览器 mint → `CAPSOLVER_KEY`/`TWOCAPTCHA_KEY` → `/admin/api/turnstile` 手动喂
+
+1. 若配置了 `TURNSTILE_SOLVER_CMD`，调用该命令取新 token，然后把 token 注入原表单并直接重试。
+2. 若没有外部命令：`/video-gen/meta` 走真实 Chrome 站点流；其他端点走浏览器 mint / `CAPSOLVER_KEY` / `TWOCAPTCHA_KEY` / `/admin/api/turnstile`。
+3. 取票命令必须把原始 token 输出到 stdout，日志写 stderr；网关不打印 token。
+
+容器镜像默认内置 `chris124567/cfsolve`，`TURNSTILE_SOLVER_CMD=/usr/local/bin/cfsolve-turnstile`。
 浏览器网络：`TURNSTILE_CDP_URL` 接管真实 Chrome 最稳；`TURNSTILE_PROXY`/`TURNSTILE_NET=direct` 控制出口。
+
+## Docker / Unikraft
+
+```bash
+docker build -t vidogrid-gateway .
+docker run --rm -p 8188:8188 -v vidogrid-data:/data --env-file .env vidogrid-gateway
+```
+
+GitHub Actions 会构建并推送 `ghcr.io/<owner>/vidogrid-gateway:latest`：
+
+```bash
+git push origin main
+```
+
+随后在 Unikraft 拉取该镜像部署；实例需要挂 `/data` 卷以持久化账号池和任务库。

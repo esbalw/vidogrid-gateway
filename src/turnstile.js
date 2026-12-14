@@ -1,4 +1,6 @@
 import puppeteer from 'puppeteer-core';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { log } from './store.js';
@@ -7,6 +9,7 @@ import { log } from './store.js';
 // Set CAPSOLVER_KEY or TWOCAPTCHA_KEY in env/.env — tokens cost ~$0.003.
 const SITEKEY = '0x4AAAAAAFP77FGFA7z9m71b';
 const SOLVE_ORIGIN = process.env.TURNSTILE_ORIGIN || 'https://vidogrid.ai';
+const execFileAsync = promisify(execFile);
 
 async function solveViaCapsolver(key) {
   const create = await fetch('https://api.capsolver.com/createTask', {
@@ -43,6 +46,32 @@ async function solveVia2Captcha(key) {
     if (res.request !== 'CAPCHA_NOT_READY') throw new Error(`2captcha: ${res.request}`);
   }
   throw new Error('2captcha timeout');
+}
+
+// Generic command provider. The command must print the raw Turnstile token on
+// stdout (logs belong on stderr). This lets the gateway reuse an already
+// validated local/remote solver without embedding transport details in code.
+async function solveViaCommand() {
+  const cmd = process.env.TURNSTILE_SOLVER_CMD;
+  if (!cmd) return null;
+  const timeout = parseInt(process.env.TURNSTILE_SOLVER_TIMEOUT_MS || String(TIMEOUT), 10);
+  const started = Date.now();
+  const { stdout } = await execFileAsync('/bin/sh', ['-c', cmd], {
+    timeout,
+    maxBuffer: 2 * 1024 * 1024,
+    encoding: 'utf8',
+  });
+  const candidates = stdout.split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 80 && s.length <= 4096 && !/\s/.test(s));
+  const token = candidates[candidates.length - 1];
+  if (!token) throw new Error('solver command returned no token');
+  log('info', `turnstile token via command solver (${Date.now() - started}ms, len=${token.length})`);
+  return token;
+}
+
+export function hasExternalTurnstileProvider() {
+  return !!(process.env.CAPSOLVER_KEY || process.env.TWOCAPTCHA_KEY || process.env.TURNSTILE_SOLVER_CMD);
 }
 
 // ---------- manual token inbox ----------
@@ -523,6 +552,10 @@ export async function getTurnstileToken(acc) {
         return t;
       } catch (e) { log('warn', '2captcha failed: ' + e.message); }
     }
+    try {
+      const t = await solveViaCommand();
+      if (t) return t;
+    } catch (e) { log('warn', 'command solver failed: ' + e.message); }
     const t = await mintToken();
     log('info', 'turnstile token minted via site flow');
     return t;

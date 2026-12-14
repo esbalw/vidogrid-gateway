@@ -3,7 +3,7 @@ import { loadDb, saveDb, log } from './store.js';
 import { MODELS, IMAGE_MODELS, ALL_MODELS, buildUpstreamForm, buildImageForm, listModels } from './models.js';
 import { pickReadyAccount, ensureToken, getAccount, markResult, markSpent, isQuotaError } from './pool.js';
 import { generateVideo, getHistory, UpstreamError } from './upstream.js';
-import { getTurnstileToken, setSiteCredentials, submitGenerationViaSite } from './turnstile.js';
+import { getTurnstileToken, setSiteCredentials, submitGenerationViaSite, hasExternalTurnstileProvider } from './turnstile.js';
 import { sendJson, openaiError, readJson, parseMultipart, bearerToken, resolveImageInput, randId } from './util.js';
 import { config } from './config.js';
 
@@ -237,7 +237,7 @@ export async function handleOpenai(req, res, url) {
       // others: mint a token via browser/solver/manual and retry once.
       if (e instanceof UpstreamError && e.data?.detail?.error_code === 'TURNSTILE_INVALID') {
         try {
-          if (endpoint === '/video-gen/meta') {
+          if (endpoint === '/video-gen/meta' && !hasExternalTurnstileProvider()) {
             log('info', `turnstile required on ${endpoint} — site-flow submission for ${acc.username}`);
             upstream = await submitGenerationViaSite(acc, {
               prompt: fields.find((f) => f.name === 'prompt')?.value,
