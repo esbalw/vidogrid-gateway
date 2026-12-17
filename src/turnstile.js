@@ -94,11 +94,15 @@ function popManualToken() {
 // Interactive checkboxes get a CDP mouse click at the widget's checkbox.
 // Token validity ~5min, single use — minted on demand per generation.
 
-const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME = process.env.CHROME_PATH || (process.platform === 'win32'
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  : '/usr/bin/chromium');
 const ORIGIN = process.env.TURNSTILE_ORIGIN || 'https://vidogrid.ai';
 const PAGE_URL = `${ORIGIN}/app/video-gen/muse`;
 const TIMEOUT = parseInt(process.env.TURNSTILE_TIMEOUT_MS || '180000', 10);
-const HEADFUL = process.env.TURNSTILE_HEADLESS !== '1';
+const HEADFUL = process.env.TURNSTILE_HEADLESS === undefined
+  ? process.platform === 'win32'
+  : process.env.TURNSTILE_HEADLESS !== '1';
 
 let browser = null;
 let page = null;
